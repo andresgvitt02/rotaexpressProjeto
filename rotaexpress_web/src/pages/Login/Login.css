@@ -1,0 +1,116 @@
+/* Login.css */
+/* Zera as margens do navegador e força o React a usar 100% da tela */
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100vh;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.login-container {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #224269; /* Azul escuro do fundo */
+  padding: 20px;
+  font-family: Arial, sans-serif;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+.login-card {
+  background-color: #ffffff;
+  width: 100%;
+  max-width: 420px; /* Responsivo: no PC trava em 420px, no celular ocupa 100% */
+  border-radius: 20px;
+  padding: 40px 30px;
+  box-shadow: 0px 10px 30px rgba(0, 0, 0, 0.2);
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.login-title {
+  color: #1a3251; /* Azul escuro do texto */
+  font-size: 28px;
+  font-weight: bold;
+  margin: 0;
+  margin-bottom: 8px;
+}
+
+.login-subtitle {
+  color: #888888;
+  font-size: 15px;
+  margin-bottom: 30px;
+  margin-top: 0;
+}
+
+.form-group {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.form-icon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  color: #666666;
+}
+
+.form-input {
+  width: 100%;
+  padding: 14px 14px 14px 44px; /* Espaço na esquerda para o ícone */
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  background-color: #f8fafc;
+  font-size: 15px;
+  color: #333;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.3s ease;
+}
+
+.form-input:focus {
+  border-color: #ff6b00;
+  background-color: #ffffff;
+}
+
+.btn-primary {
+  width: 100%;
+  background-color: #ff6b00; /* Laranja da RotaEXPRESS */
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 14px;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+  margin-top: 10px;
+  transition: background-color 0.3s ease;
+}
+
+.btn-primary:hover {
+  background-color: #e66000;
+}
+
+.toggle-link {
+  display: inline-block;
+  margin-top: 24px;
+  color: #1a3251;
+  font-size: 14px;
+  font-weight: bold;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-link:hover {
+  text-decoration: underline;
+}

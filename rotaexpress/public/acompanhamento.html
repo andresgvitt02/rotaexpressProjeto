@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Acompanhar Pedido</title>
+
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: Arial, sans-serif;
+      background: #f5f5f5;
+    }
+
+    .topo {
+      background: #ff3b30;
+      color: white;
+      padding: 16px;
+      text-align: center;
+      font-size: 20px;
+      font-weight: bold;
+      position: relative;
+      z-index: 11;
+    }
+
+    #map {
+      width: 100%;
+      height: calc(100vh - 56px);
+      position: absolute;
+      top: 56px;
+      left: 0;
+      background-color: #e5e3df;
+    }
+
+    .status-card {
+      position: absolute;
+      top: 76px;
+      left: 20px;
+      right: 20px;
+      background: white;
+      padding: 16px;
+      border-radius: 12px;
+      box-shadow: 0px 4px 12px rgba(0, 0, 0, 0.15);
+      z-index: 10;
+      max-width: 400px;
+      margin: 0 auto;
+    }
+
+    .status-titulo {
+      display: block;
+      font-weight: bold;
+      font-size: 16px;
+      color: #333;
+    }
+
+    .status-subtitulo {
+      font-size: 13px;
+      color: #666;
+      margin-top: 4px;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+
+<div class="topo">
+  Acompanhamento em tempo real
+</div>
+
+<div class="status-card">
+  <span class="status-titulo" id="texto-status">Seu pedido está a caminho!</span>
+  <span class="status-subtitulo" id="texto-subtitulo">Acompanhe o trajeto abaixo.</span>
+
+  <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid #eee; display: flex; justify-content: space-between; align-items: center;">
+    <span style="font-size: 13px; color: #555; font-weight: bold;">Código para o Motoboy:</span>
+    <span id="codigo-validacao-tela" style="font-size: 18px; font-weight: bold; color: #ff3b30; background: #ffebeb; padding: 4px 10px; border-radius: 6px; letter-spacing: 1px;">----</span>
+  </div>
+</div>
+
+<div id="map"></div>
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+<script>
+  let map = null;
+  let marker = null;
+  let pedidoIdGlobal = null;
+  let currentAnimationId = 0;
+
+  // Rota e destino do cliente
+  let enderecoCliente = null;
+  let clienteLatLng = null;
+  let clienteMarker = null;
+  let direcaoService = null;
+  let direcaoRenderer = null;
+  let posicaoUltimaRota = null; // posição onde a rota foi calculada pela última vez
+
+  const partesUrl = window.location.pathname.split("/");
+  const token = partesUrl[partesUrl.length - 1];
+
+  const socket = io();
+
+  async function carregarDadosDoPedido() {
+    try {
+      const resposta = await fetch(`/pedido-token/${token}`);
+      if (!resposta.ok) return;
+
+      const pedido = await resposta.json();
+      pedidoIdGlobal = pedido.id;
+
+      document.getElementById("codigo-validacao-tela").innerText = pedido.codigo_validacao || "****";
+
+      if (pedido.status === 'entregue') {
+        marcarComoEntregue();
+      }
+
+      // Salva o endereço para geocodificar
+      if (pedido.endereco_entrega) {
+        enderecoCliente = pedido.endereco_entrega;
+        // Se o mapa já carregou, geocodifica agora
+        if (map && direcaoService) {
+          geocodificarEInicializar();
+        }
+      }
+
+      if (socket.connected) {
+        enviarRegistroGatilho();
+      }
+    } catch (e) {
+      console.error("Erro ao carregar dados do pedido:", e);
+    }
+  }
+
+  function enviarRegistroGatilho() {
+    socket.emit("entrarPedidoTracking", token);
+    if (pedidoIdGlobal) {
+      socket.emit("joinPedidoRoom", pedidoIdGlobal);
+    }
+  }
+
+  carregarDadosDoPedido();
+
+  function initMap() {
+    const posicaoInicial = { lat: -29.5354, lng: -50.0699 };
+
+    map = new google.maps.Map(document.getElementById("map"), {
+      zoom: 18,
+      center: posicaoInicial,
+      disableDefaultUI: true,
+      tilt: 60,
+      heading: 0,
+      mapId: "DEMO_MAP_ID",
+    });
+
+    // Serviço de rotas por estradas
+    direcaoService = new google.maps.DirectionsService();
+    direcaoRenderer = new google.maps.DirectionsRenderer({
+      map: map,
+      suppressMarkers: true, // não exibe os marcadores A/B padrão do Google
+      polylineOptions: {
+        strokeColor: '#4285F4',
+        strokeWeight: 5,
+        strokeOpacity: 0.85,
+      }
+    });
+
+    // O marcador do motoboy NÃO é criado aqui.
+    // Será criado apenas quando chegar a primeira posição GPS real,
+    // evitando o teletransporte da posição inicial hardcoded.
+
+    // Se o endereço do cliente já chegou antes do mapa carregar, geocodifica agora
+    if (enderecoCliente) {
+      geocodificarEInicializar();
+    }
+  }
+
+  // Converte o endereço de entrega em coordenadas e cria o marcador do cliente
+  function geocodificarEInicializar() {
+    if (!enderecoCliente || !map) return;
+
+    const geocoder = new google.maps.Geocoder();
+    geocoder.geocode({ address: enderecoCliente }, (results, status) => {
+      if (status === 'OK' && results && results[0]) {
+        clienteLatLng = results[0].geometry.location;
+        criarMarcadorCliente();
+      }
+    });
+  }
+
+  function criarMarcadorCliente() {
+    if (!map || !clienteLatLng) return;
+
+    if (clienteMarker) {
+      clienteMarker.setPosition(clienteLatLng);
+      return;
+    }
+
+    clienteMarker = new google.maps.Marker({
+      position: clienteLatLng,
+      map: map,
+      title: "Local de entrega",
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 12,
+        fillColor: "#FF3B30",
+        fillOpacity: 1,
+        strokeColor: "#ffffff",
+        strokeWeight: 3,
+      }
+    });
+  }
+
+  // Atualiza a rota na estrada do motoboy até o cliente.
+  // Throttle por distância: só recalcula quando o motoboy se move mais de 80 metros.
+  // Assim a linha acompanha o motoboy em tempo real sem desperdiçar chamadas à API.
+  function atualizarRota(posicaoMotoboy) {
+    if (!clienteLatLng || !direcaoService || !direcaoRenderer) return;
+
+    if (posicaoUltimaRota) {
+      const dLat = posicaoMotoboy.lat() - posicaoUltimaRota.lat;
+      const dLng = posicaoMotoboy.lng() - posicaoUltimaRota.lng;
+      const distMetros = Math.sqrt(dLat * dLat + dLng * dLng) * 111000;
+      if (distMetros < 80) return; // menos de 80m percorridos, aguarda
+    }
+
+    posicaoUltimaRota = { lat: posicaoMotoboy.lat(), lng: posicaoMotoboy.lng() };
+
+    direcaoService.route({
+      origin: posicaoMotoboy,
+      destination: clienteLatLng,
+      travelMode: google.maps.TravelMode.DRIVING,
+    }, (result, status) => {
+      if (status === google.maps.DirectionsStatus.OK) {
+        direcaoRenderer.setDirections(result);
+      }
+    });
+  }
+
+  function animarMarcador(marcador, novaPosicao) {
+    currentAnimationId++;
+    const myAnimationId = currentAnimationId;
+
+    const passos = 30;
+    const intervaloTempo = 30;
+    let passoAtual = 0;
+
+    const latInicial = marcador.getPosition().lat();
+    const lngInicial = marcador.getPosition().lng();
+    const latFinal = novaPosicao.lat;
+    const lngFinal = novaPosicao.lng;
+    const rotaFinalAlvo = novaPosicao.heading;
+
+    const dLat = latFinal - latInicial;
+    const dLng = lngFinal - lngInicial;
+    const distancia = Math.sqrt(dLat * dLat + dLng * dLng);
+
+    // Salto > ~220m = GPS falho, aplica direto
+    if (distancia > 0.002) {
+      const novaPosDireta = new google.maps.LatLng(latFinal, lngFinal);
+      marcador.setPosition(novaPosDireta);
+      map.setCenter(novaPosDireta);
+      const icone = marcador.getIcon();
+      icone.rotation = rotaFinalAlvo;
+      marcador.setIcon(icone);
+      map.setHeading(rotaFinalAlvo);
+      return;
+    }
+
+    const iconeInicial = marcador.getIcon();
+    const rotaInicial = iconeInicial.rotation || 0;
+
+    // Anti-tremor de bússola
+    const diferencaGiro = Math.abs(rotaFinalAlvo - rotaInicial);
+    if (distancia < 0.00002 && (diferencaGiro < 4 || diferencaGiro > 356)) {
+      return;
+    }
+
+    // Caminho curto para evitar giro de 360°
+    let diff = rotaFinalAlvo - rotaInicial;
+    if (diff > 180)  diff -= 360;
+    if (diff < -180) diff += 360;
+    const rotaFinalCorrigida = rotaInicial + diff;
+
+    function processarPasso() {
+      if (myAnimationId !== currentAnimationId) return;
+
+      passoAtual++;
+      const proporcao = passoAtual / passos;
+
+      const latInterpolada = latInicial + (latFinal - latInicial) * proporcao;
+      const lngInterpolada = lngInicial + (lngFinal - lngInicial) * proporcao;
+      const novaPosicaoIntermedia = new google.maps.LatLng(latInterpolada, lngInterpolada);
+      const rotaInterpolada = rotaInicial + (rotaFinalCorrigida - rotaInicial) * proporcao;
+
+      marcador.setPosition(novaPosicaoIntermedia);
+      const iconeParaAtualizar = marcador.getIcon();
+      iconeParaAtualizar.rotation = (rotaInterpolada + 360) % 360;
+      marcador.setIcon(iconeParaAtualizar);
+      map.setCenter(novaPosicaoIntermedia);
+      map.setHeading(rotaInterpolada);
+
+      if (passoAtual < passos) {
+        setTimeout(processarPasso, intervaloTempo);
+      }
+    }
+
+    processarPasso();
+  }
+
+  socket.on("connect", () => {
+    enviarRegistroGatilho();
+  });
+
+  socket.on("localizacaoAtualizada", (data) => {
+    if (pedidoIdGlobal && data.pedidoId != pedidoIdGlobal) return;
+    if (!map) return;
+
+    const novaPosicao = {
+      lat: Number(data.latitude),
+      lng: Number(data.longitude),
+      heading: Number(data.heading || 0),
+    };
+
+    // Primeira localização: cria o marcador na posição real (sem animação)
+    if (!marker) {
+      const pos = new google.maps.LatLng(novaPosicao.lat, novaPosicao.lng);
+      marker = new google.maps.Marker({
+        position: pos,
+        map: map,
+        icon: {
+          path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
+          scale: 7,
+          fillColor: "#4285F4",
+          fillOpacity: 1,
+          strokeColor: "#ffffff",
+          strokeWeight: 3,
+          anchor: new google.maps.Point(0, 0),
+          rotation: novaPosicao.heading
+        }
+      });
+      map.setCenter(pos);
+      map.setHeading(novaPosicao.heading);
+      atualizarRota(pos);
+      return;
+    }
+
+    animarMarcador(marker, novaPosicao);
+    atualizarRota(new google.maps.LatLng(novaPosicao.lat, novaPosicao.lng));
+  });
+
+  socket.on("statusAtualizado", (data) => {
+    if (pedidoIdGlobal && data.pedidoId != pedidoIdGlobal) return;
+
+    const elementoTexto = document.getElementById("texto-status");
+    if (elementoTexto) {
+      if (data.status === 'entregue') {
+        marcarComoEntregue();
+      } else {
+        elementoTexto.innerText = `Status do Pedido: ${data.status.toUpperCase()}`;
+      }
+    }
+  });
+
+  socket.on("pedidoConcluido", (data) => {
+    if (data.pedidoId == pedidoIdGlobal) {
+      marcarComoEntregue();
+      setTimeout(() => {
+        alert("Entrega concluída com sucesso! Bom apetite! 🎉");
+      }, 300);
+    }
+  });
+
+  function marcarComoEntregue() {
+    const titulo = document.getElementById("texto-status");
+    if (titulo) {
+      titulo.innerText = "🎉 Pedido Entregue!";
+      titulo.style.color = "#4CAF50";
+    }
+    const subtitulo = document.getElementById("texto-subtitulo");
+    if (subtitulo) {
+      subtitulo.innerText = "Sua entrega foi concluída. Bom apetite!";
+    }
+    if (direcaoRenderer) {
+      direcaoRenderer.setMap(null);
+    }
+  }
+
+</script>
+
+<script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBQKdUqqSriKiSUrv2ANMxtRE78CcYyzKE&callback=initMap"></script>
+
+</body>
+</html>

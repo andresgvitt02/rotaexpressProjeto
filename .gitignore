@@ -1,0 +1,26 @@
+# Dependências Node.js
+node_modules/
+
+# Variáveis de ambiente — NUNCA commitar
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# Flutter
+rotaexpress_app/.dart_tool/
+rotaexpress_app/build/
+rotaexpress_app/.flutter-plugins
+rotaexpress_app/.flutter-plugins-dependencies
+
+# IDEs
+.idea/
+.vscode/
+*.iml
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
